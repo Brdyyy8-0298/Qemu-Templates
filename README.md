@@ -2,6 +2,8 @@ A Qemu/KVM template, awesome for those who are too lazy to type anything.
 Just for fun.
 Linux host is recommended
 
+Read Guide.txt before forking
+
 contains :
 - script for creating disks
 - script for creating UEFI/Boot files
