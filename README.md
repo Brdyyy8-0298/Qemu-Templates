@@ -3,6 +3,8 @@
 A QEMU/KVM template, awesome for those who are too lazy to type anything.
 Just for fun. A Linux host is recommended (written for Arch / CachyOS).
 
+READ BEFORE RUNNING
+
 > These scripts are AI generated/assisted. Read them before running them.
 
 ## Contents
