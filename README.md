@@ -44,19 +44,19 @@ DISK="$HOME/vm/arch.qcow2" VARS="$HOME/vm/arch_VARS.fd" ISO="$HOME/iso/arch.iso"
 
 After installing, run it again without `ISO`.
 
-**Windows 11 Secure Boot** needs the files made first:
+**Windows 11 Secure Boot** works the same way. `VARS` must end in `_secboot.fd`.
 
-1. `./Disk-create/mkdisk.sh` (64G or more, qcow2)
-2. `./UEFI-boot/mkovmf.sh` (answer `y` to Secure Boot)
-3. Edit `WIN_ISO`, `VIRTIO_ISO`, `WIN_DISK`, `WIN_VARS` at the top of the script
-4. `./Windows11-SecureBoot-TPM-AMD64_UEFI.sh`
+```bash
+DISK="$HOME/vm/win11.qcow2" VARS="$HOME/vm/win11_secboot.fd" \
+ISO="$HOME/iso/win11.iso" VIRTIO_ISO="$HOME/iso/virtio-win.iso" \
+  ./Windows11-SecureBoot-TPM-AMD64_UEFI.sh
+```
 
 Keep the `.uuid` file and `.tpm` folder created next to your NVRAM file.
 
 ## Configuration
 
 Edit the CONFIG block at the top, or override for one run: `RAM=8G CPUS=6 ./script.sh`.
-This applies to every VM script **except** the Windows 11 Secure Boot one, which you edit directly.
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -80,8 +80,8 @@ Script-specific:
 | Variable | Script | Meaning |
 |---|---|---|
 | `SSH_PORT` | AnyOS | Forward a local port to guest SSH |
-| `RDP_PORT` | Windows, dual | Forward a local port to guest Remote Desktop |
-| `VIRTIO_ISO` | Windows, dual | virtio-win driver ISO |
+| `RDP_PORT` | Windows, dual, Win11 | Forward a local port to guest Remote Desktop |
+| `VIRTIO_ISO` | Windows, dual, Win11 | virtio-win driver ISO |
 | `DISK2`, `USB_DISK` | dual | Second OS disk and virtual USB (empty = off) |
 | `BOOT` | dual | Disk to boot first: `1` or `2` |
 
@@ -119,7 +119,5 @@ so each disk gets its own bootloader. Then attach both. Turn off Fast Startup in
 | Disk error with `O_DIRECT` / invalid argument | Change `cache=none` to `cache=writeback` |
 | Free up host disk space | `sudo fstrim -av` (Linux) or "Optimize Drives" (Windows) |
 | Choppy Windows animations | Disable transparency and animations (`SystemPropertiesPerformance.exe`) |
-
-`VENUS`, `DISPLAY_UI` and `GPU3D` overrides do not apply to the Windows 11 Secure Boot script.
 
 Never run two VMs on the same disk file at once.
