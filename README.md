@@ -12,6 +12,11 @@ contains :
 
 make sure to run mkovmf.sh and mkdisk.sh first before creating a Virtual Machine!
 
+Yttrium GPU Driver is highly recommended for windows guests (WDDM 2.0 drivers) for smooth desktop experience. Get the driver here :
+https://github.com/arehnman/yttrium-virtio-gpu/tree/yttrium-wddm2
+
+run "bcdedit /set testsigning on" in Administrator CMD before installing the guest drivers
+
 These scripts are generated/assisted by AI.
 
 ================================================================================
