@@ -1,90 +1,198 @@
 #!/bin/bash
-# Windows 11 guest: single disk, UEFI Secure Boot + TPM 2.0.
-# Needs: qemu-desktop virglrenderer edk2-ovmf swtpm virt-firmware util-linux
+# Windows 11 VM (x86_64, UEFI Secure Boot + TPM 2.0, QEMU/KVM)
+# Also needs: swtpm virt-firmware
+#   ./Windows11-SecureBoot-TPM-AMD64_UEFI.sh                     run
+#   RAM=8G CPUS=6 ./Windows11-SecureBoot-TPM-AMD64_UEFI.sh       override for one run
+#   DRY_RUN=true ./Windows11-SecureBoot-TPM-AMD64_UEFI.sh        print the command only
 set -euo pipefail
 
-# ---- EDIT THESE ----
-WIN_ISO=""       # Windows 11 installer ISO (empty this after install)
-VIRTIO_ISO=""    # virtio-win.iso (empty if not needed)
-WIN_DISK=""      # from mkdisk.sh, at least 64G
-WIN_VARS=""      # from mkovmf.sh with Secure Boot = y (*_secboot.fd)
-RAM="4096M"      # Windows 11 minimum; use 8192M if the host has 16 GB+
-# --------------------
+# ================= CONFIG (fork me: edit this block) =================
+NAME="${NAME:-windows11}"
+UUID="${UUID:-}"              # empty = generate once, saved next to VARS
+
+DISK="${DISK:-}"              # required, e.g. "$HOME/vm/win11.qcow2"
+VARS="${VARS:-}"              # required, e.g. "$HOME/vm/win11_secboot.fd" (must end in _secboot.fd)
+ISO="${ISO:-}"                # Windows ISO; empty after install
+VIRTIO_ISO="${VIRTIO_ISO:-}"  # virtio-win.iso (drivers)
+DISK_SIZE="${DISK_SIZE:-64G}" # used only if DISK does not exist yet
+
+CPUS="${CPUS:-4}"             # vCPUs
+RAM="${RAM:-4G}"
+
+VIRTIO="${VIRTIO:-true}"      # false = SATA/e1000e/USB, no drivers needed
+GPU3D="${GPU3D:-true}"        # false = plain VGA, no 3D
+VENUS="${VENUS:-true}"        # Vulkan (needs GPU3D=true)
+GPU_MEM="${GPU_MEM:-1G}"      # Vulkan blob window
+RES_X="${RES_X:-1920}"
+RES_Y="${RES_Y:-1080}"
+DISPLAY_UI="${DISPLAY_UI:-sdl}"   # sdl | gtk
+FULLSCREEN="${FULLSCREEN:-false}"
+MOUSE="${MOUSE:-tablet}"      # tablet = desktop | mouse = FPS games
+AUDIO="${AUDIO:-pipewire}"    # pipewire | pa | none
+NET="${NET:-true}"
+RDP_PORT="${RDP_PORT:-}"      # e.g. 3389 (reachable from this PC only)
+
+EXTRA=()                      # any additional QEMU flags
+# =====================================================================
 
 OVMF_DIR="${OVMF_DIR:-/usr/share/edk2/x64}"
-OVMF_CODE="$OVMF_DIR/OVMF_CODE.secboot.4m.fd"
-
+DRY_RUN="${DRY_RUN:-false}"
 die() { echo "Error: $*" >&2; exit 1; }
 
-for cmd in qemu-system-x86_64 swtpm uuidgen; do
-  command -v "$cmd" >/dev/null || die "$cmd not found."
+# ---- checks ----
+for v in VIRTIO GPU3D VENUS FULLSCREEN NET DRY_RUN; do
+  [[ "${!v}" == true || "${!v}" == false ]] || die "$v must be true or false."
 done
-[ -f "$OVMF_CODE" ] || die "Missing $OVMF_CODE (install edk2-ovmf)."
-[ -f "$WIN_DISK" ] || die "Set WIN_DISK to an existing disk (run mkdisk.sh)."
-[ -f "$WIN_VARS" ] || die "Set WIN_VARS to an existing file (run mkovmf.sh)."
-[[ "$WIN_VARS" == *_secboot.fd ]] || die "WIN_VARS must be a *_secboot.fd file."
-[ -z "$WIN_ISO" ] || [ -f "$WIN_ISO" ] || die "WIN_ISO not found: $WIN_ISO"
+[[ "$CPUS" =~ ^[1-9][0-9]*$ ]] || die "CPUS must be a positive number."
+[[ "$RAM" =~ ^[1-9][0-9]*[MG]$ ]] || die "RAM must look like 4096M or 4G."
+[[ -z "$RDP_PORT" || "$RDP_PORT" =~ ^[0-9]+$ ]] || die "RDP_PORT must be a number."
+[[ "$DISPLAY_UI" == sdl || "$DISPLAY_UI" == gtk ]] || die "DISPLAY_UI must be sdl or gtk."
+[[ "$MOUSE" == tablet || "$MOUSE" == mouse ]] || die "MOUSE must be tablet or mouse."
+[[ "$AUDIO" == pipewire || "$AUDIO" == pa || "$AUDIO" == none ]] || die "AUDIO must be pipewire, pa or none."
+[ -n "$DISK" ] || die "Set DISK."
+[ -n "$VARS" ] || die "Set VARS."
+[[ "$VARS" == *_secboot.fd ]] || die "VARS must end in _secboot.fd (Secure Boot NVRAM)."
+(( CPUS >= 2 )) || die "Windows 11 needs at least 2 CPUS."
+[ -z "$ISO" ] || [ -f "$ISO" ] || die "ISO not found: $ISO"
 [ -z "$VIRTIO_ISO" ] || [ -f "$VIRTIO_ISO" ] || die "VIRTIO_ISO not found: $VIRTIO_ISO"
 
-case "$WIN_DISK" in
+case "$DISK" in
   *.qcow2) DISK_FMT=qcow2 ;;
   *.raw) DISK_FMT=raw ;;
-  *) die "WIN_DISK must end in .qcow2 or .raw" ;;
+  *) die "DISK must end in .qcow2 or .raw" ;;
 esac
 
-# Keep the UUID and TPM state next to the VARS file so they survive reboots.
-STATE="${WIN_VARS%.fd}"
-UUID_FILE="$STATE.uuid"
-TPM_DIR="$STATE.tpm"
-[ -s "$UUID_FILE" ] || uuidgen > "$UUID_FILE"
-mkdir -p "$TPM_DIR"
+if [ "$DRY_RUN" = false ]; then
+  command -v qemu-system-x86_64 >/dev/null || die "QEMU not installed."
+  [ -w /dev/kvm ] || die "No access to /dev/kvm (enable virtualization / check permissions)."
+  [ -f "$OVMF_DIR/OVMF_CODE.secboot.4m.fd" ] || die "OVMF missing (install edk2-ovmf)."
+  command -v swtpm >/dev/null || die "swtpm not installed."
+  # Create missing disk / NVRAM; existing files are never touched
+  [ -f "$DISK" ] || qemu-img create -f "$DISK_FMT" "$DISK" "$DISK_SIZE"
+  if [ ! -f "$VARS" ]; then
+    command -v virt-fw-vars >/dev/null || die "virt-fw-vars not found (install virt-firmware)."
+    virt-fw-vars --input "$OVMF_DIR/OVMF_VARS.4m.fd" --output "$VARS" \
+      --enroll-redhat --microsoft-db all --microsoft-kek all --secure-boot
+  fi
+fi
 
+# ---- stable UUID (a new one each boot can upset activation) ----
+if [ -z "$UUID" ]; then
+  UUID_FILE="${VARS%.fd}.uuid"
+  if [ -s "$UUID_FILE" ]; then UUID="$(cat "$UUID_FILE")"
+  else
+    UUID="$(cat /proc/sys/kernel/random/uuid)"
+    [ "$DRY_RUN" = true ] || echo "$UUID" > "$UUID_FILE"
+  fi
+fi
+
+# ---- CPU topology (SMT pairs when CPUS is even) ----
+CPU="host,hv-passthrough"   # Hyper-V enlightenments
+THREADS=1
+if (( CPUS % 2 == 0 )); then
+  if grep -q AuthenticAMD /proc/cpuinfo; then CPU+=",+topoext"; THREADS=2
+  elif grep -q GenuineIntel /proc/cpuinfo; then THREADS=2
+  fi
+fi
+
+ARGS=(
+  -name "$NAME" -uuid "$UUID"
+  -machine q35,accel=kvm,vmport=off,smm=on,memory-backend=mem1
+  -global driver=cfi.pflash01,property=secure,value=on
+  -cpu "$CPU"
+  -smp "$CPUS,sockets=1,cores=$((CPUS / THREADS)),threads=$THREADS"
+  -m "$RAM"
+  -object "memory-backend-memfd,id=mem1,size=$RAM,share=on"
+  -drive "if=pflash,format=raw,unit=0,readonly=on,file=$OVMF_DIR/OVMF_CODE.secboot.4m.fd"
+  -drive "if=pflash,format=raw,unit=1,file=$VARS"
+  -drive "file=$DISK,format=$DISK_FMT,if=none,id=sysdisk,cache=none,aio=io_uring,discard=unmap"
+  -rtc base=localtime,driftfix=slew
+  -boot menu=on
+  -monitor stdio
+)
+
+# ---- TPM 2.0 ----
+TPM_DIR="${VARS%.fd}.tpm"
 export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+TPM_SOCK="$XDG_RUNTIME_DIR/swtpm-$UUID.sock"
+ARGS+=(
+  -chardev "socket,id=chrtpm,path=$TPM_SOCK"
+  -tpmdev emulator,id=tpm0,chardev=chrtpm
+  -device tpm-tis,tpmdev=tpm0
+)
+
+# ---- graphics ----
+UI="$DISPLAY_UI"
+if [ "$GPU3D" = true ]; then
+  GPU="virtio-vga-gl,edid=on,xres=$RES_X,yres=$RES_Y"
+  [ "$VENUS" = false ] || GPU+=",hostmem=$GPU_MEM,blob=true,venus=true"
+  UI+=",gl=on"
+else
+  GPU="VGA,edid=on,xres=$RES_X,yres=$RES_Y"
+fi
+[ "$FULLSCREEN" = false ] || UI+=",full-screen=on"
+ARGS+=(-vga none -device "$GPU" -display "$UI")
+
+# ---- disk + input ----
+if [ "$VIRTIO" = true ]; then
+  ARGS+=(
+    -object iothread,id=iothread0
+    -device virtio-blk-pci,drive=sysdisk,iothread=iothread0,discard=on,bootindex=1
+    -device virtio-keyboard-pci
+    -device "virtio-$MOUSE-pci"
+  )
+  NIC=virtio-net-pci
+else
+  ARGS+=(
+    -device ide-hd,drive=sysdisk,bus=ide.1,bootindex=1
+    -device qemu-xhci
+    -device usb-kbd
+    -device "usb-$MOUSE"
+  )
+  NIC=e1000e
+fi
+
+# ---- installer ----
+if [ -n "$ISO" ]; then
+  ARGS+=(
+    -drive "file=$ISO,format=raw,if=none,id=cd0,media=cdrom,readonly=on"
+    -device ide-cd,drive=cd0,bus=ide.0,bootindex=2
+  )
+fi
+
+if [ -n "$VIRTIO_ISO" ]; then
+  ARGS+=(
+    -drive "file=$VIRTIO_ISO,format=raw,if=none,id=cd1,media=cdrom,readonly=on"
+    -device ide-cd,drive=cd1,bus=ide.2
+  )
+fi
+
+# ---- audio ----
+if [ "$AUDIO" != none ]; then
+  ARGS+=(-audiodev "$AUDIO,id=snd0" -device ich9-intel-hda -device hda-duplex,audiodev=snd0)
+fi
+
+# ---- network ----
+if [ "$NET" = true ]; then
+  NETDEV="user,id=n0"
+  [ -z "$RDP_PORT" ] || NETDEV+=",hostfwd=tcp:127.0.0.1:$RDP_PORT-:3389"
+  ARGS+=(-netdev "$NETDEV" -device "$NIC,netdev=n0")
+else
+  ARGS+=(-nic none)
+fi
+
+# ---- host session ----
 [ -z "${WAYLAND_DISPLAY:-}" ] || export SDL_VIDEODRIVER=wayland
 
-CPU="host,hv-passthrough"
-if grep -q AuthenticAMD /proc/cpuinfo; then CPU+=",+topoext"; fi
-
-# Start the software TPM; --terminate makes it exit when QEMU disconnects.
-TPM_SOCK="$XDG_RUNTIME_DIR/swtpm-$(cat "$UUID_FILE").sock"
+CMD=(qemu-system-x86_64 "${ARGS[@]}" "${EXTRA[@]}" "$@")
+if [ "$DRY_RUN" = true ]; then
+  printf '%q ' "${CMD[@]}"; echo
+  exit 0
+fi
+# Started last so a failed check never leaves it running.
+# --terminate makes it exit when QEMU disconnects.
+mkdir -p "$TPM_DIR"
 swtpm socket --tpm2 --tpmstate dir="$TPM_DIR" \
   --ctrl type=unixio,path="$TPM_SOCK" --terminate --daemon
 
-CD_ARGS=()
-if [ -n "$WIN_ISO" ]; then
-  CD_ARGS+=(-drive file="$WIN_ISO",format=raw,if=none,id=wincd,media=cdrom,readonly=on
-            -device ide-cd,drive=wincd,bus=ide.0,bootindex=2)
-fi
-if [ -n "$VIRTIO_ISO" ]; then
-  CD_ARGS+=(-drive file="$VIRTIO_ISO",format=raw,if=none,id=viocd,media=cdrom,readonly=on
-            -device ide-cd,drive=viocd,bus=ide.1)
-fi
-
-exec qemu-system-x86_64 -M q35,accel=kvm,vmport=off,smm=on \
-  -name windows11 -uuid "$(cat "$UUID_FILE")" \
-  -cpu "$CPU" \
-  -smp 4,sockets=1,cores=2,threads=2 \
-  -m "$RAM" \
-  -object memory-backend-memfd,id=mem1,size="$RAM",share=on \
-  -machine memory-backend=mem1 \
-  -global driver=cfi.pflash01,property=secure,value=on \
-  -drive if=pflash,format=raw,unit=0,readonly=on,file="$OVMF_CODE" \
-  -drive if=pflash,format=raw,unit=1,file="$WIN_VARS" \
-  -chardev socket,id=chrtpm,path="$TPM_SOCK" \
-  -tpmdev emulator,id=tpm0,chardev=chrtpm \
-  -device tpm-tis,tpmdev=tpm0 \
-  -vga none \
-  -device virtio-vga-gl,hostmem=1G,blob=true,venus=true,edid=on,xres=1920,yres=1080 \
-  -display sdl,gl=on \
-  -object iothread,id=iothread0 \
-  -drive file="$WIN_DISK",format="$DISK_FMT",if=none,id=sysdisk,cache=writeback,aio=io_uring,discard=unmap \
-  -device virtio-blk-pci,drive=sysdisk,iothread=iothread0,discard=on,bootindex=1 \
-  "${CD_ARGS[@]}" \
-  -device virtio-tablet-pci \
-  -device virtio-keyboard-pci \
-  -audiodev pipewire,id=pwsnd \
-  -device ich9-intel-hda -device hda-duplex,audiodev=pwsnd \
-  -netdev user,id=n0 -device virtio-net-pci,netdev=n0 \
-  -monitor stdio \
-  -boot menu=on
-  
+exec "${CMD[@]}"
