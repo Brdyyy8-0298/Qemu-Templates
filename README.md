@@ -1,129 +1,125 @@
-A Qemu/KVM template, awesome for those who are too lazy to type anything.
-Just for fun.
-Linux host is recommended
+# QEMU/KVM Templates
 
-Read Guide.txt before forking
+A QEMU/KVM template, awesome for those who are too lazy to type anything.
+Just for fun. A Linux host is recommended (written for Arch / CachyOS).
 
-contains :
-- script for creating disks
-- script for creating UEFI/Boot files
-- script for Linux Guest VMs
-- script for Windows Guest VMs
+> These scripts are AI generated/assisted. Read them before running them.
 
-make sure to run mkovmf.sh and mkdisk.sh first before creating a Virtual Machine!
+## Contents
 
-Yttrium GPU Driver is highly recommended for windows guests (WDDM 2.0 drivers) for smooth desktop experience. Get the driver here :
-https://github.com/arehnman/yttrium-virtio-gpu/tree/yttrium-wddm2
+| File | Purpose |
+|---|---|
+| `Disk-create/mkdisk.sh` | Create a virtual disk (qcow2 or raw) |
+| `UEFI-boot/mkovmf.sh` | Create a per-VM UEFI NVRAM file, with or without Secure Boot |
+| `AnyOS_AMD64-UEFI.sh` | Linux and other guests |
+| `Windows-Modern-UEFI-AMD64.sh` | Windows, single disk, no Secure Boot/TPM |
+| `Windows-dual-Modern-AMD64_UEFI.sh` | Windows, two disks + virtual USB, no Secure Boot/TPM |
+| `Windows11-SecureBoot-TPM-AMD64_UEFI.sh` | Windows 11, Secure Boot + TPM 2.0 |
 
-run "bcdedit /set testsigning on" in Administrator CMD before installing the guest drivers
+## Requirements
 
-These scripts are generated/assisted by AI.
+```bash
+sudo pacman -S --needed qemu-desktop virglrenderer edk2-ovmf util-linux swtpm virt-firmware
+```
 
-================================================================================
-QEMU/KVM TEMPLATE FORKING GUIDE
-Quick reference for understanding, customizing, and forking the .sh scripts
-in this repository.
-1. HOST PREREQUISITES (ARCH / CACHYOS)
-Install these packages on your host before running any script:
-sudo pacman -S --needed qemu-desktop virglrenderer edk2-ovmf util-linux
-qemu-desktop  : Full QEMU system emulator with SDL/GTK + OpenGL display support
-virglrenderer : Enables 3D OpenGL (virgl) and Vulkan (venus) GPU passthrough
-edk2-ovmf     : Provides UEFI firmware (OVMF_CODE.4m.fd & OVMF_VARS.4m.fd)
-util-linux    : Provides uuidgen for unique VM UUIDs
-2. QUICK SETUP WORKFLOW
-Step 1: Create a virtual disk
-./mkdisk.sh
-Step 2: Create an isolated UEFI NVRAM file
-(Never share one OVMF_VARS file across multiple VMs or boot entries will clash)
-./mkovmf.sh
-Step 3: Copy a VM template, paste your paths into the top variables
-(DISK_PATH, VARS_PATH, ISO_PATH), make it executable, and launch:
-cp linux-template.sh my-vm.sh
-chmod +x my-vm.sh
-./my-vm.sh
-3. FLAG CHEAT SHEET (WHAT EVERYTHING DOES)
-[ DISPLAY & 3D ACCELERATION ]
-SDL_VIDEODRIVER=wayland
-What it does   : Forces native Wayland zero-copy scanout instead of XWayland.
-When to change : Remove or set to x11 if running an X11 session (i3, XFCE).
--display sdl,gl=on
-What it does   : Uses SDL with OpenGL acceleration for low-latency rendering.
-When to change : Swap to -display gtk,gl=on if SDL stutters on your WM/DE.
-virtio-vga-gl
-What it does   : Paravirtualized 3D GPU device.
-When to change : Keep as-is for 3D acceleration.
-venus=true,blob=true
-What it does   : Enables zero-copy Vulkan passthrough (venus) + DMA-BUF
-buffers (blob). Required for Linux Vulkan and Windows
-Yttrium (WDDM 2.0).
-When to change : Set venus=false only on old distros lacking Mesa Venus.
-hostmem=1G
-What it does   : Reserves 1 GB of shared host memory for GPU blobs/textures.
-When to change : Bump to 2G only if your host has 16 GB+ RAM and you run
-heavy 3D games. Keep 1G on 8 GB hosts to prevent ZRAM/swap
-spikes.
-edid=on,xres=1920,yres=1080
-What it does   : Exposes a virtual 1080p monitor profile to the guest OS.
-When to change : Change xres/yres to match your monitor resolution.
-[ MOUSE & KEYBOARD INPUT ]
--device virtio-tablet-pci  [DESKTOP MODE]
-What it does   : Uses absolute coordinates so your cursor glides freely
-across the QEMU window border without getting trapped.
-When to change : Default for desktop usage.
--device virtio-mouse-pci   [GAMING MODE]
-What it does   : Uses relative raw mouse movement required for 3D camera
-look (FPS/TPS games).
-When to change : Swap virtio-tablet-pci -> virtio-mouse-pci when gaming.
-Press Ctrl + Alt + G to release the cursor.
--device virtio-keyboard-pci
-What it does   : Low-latency paravirtualized PCI keyboard.
-When to change : Keep as-is.
-[ CPU & MEMORY ]
--cpu host,+topoext
-What it does   : Passes your exact host CPU features + AMD SMT/topology
-info to the guest.
-When to change : Remove +topoext if running on an Intel host CPU.
-hv-passthrough  (Windows only)
-What it does   : Enables all Hyper-V timer/spinlock enlightenments so
-Windows runs smoothly under KVM.
-When to change : Keep on Windows VMs; not needed for Linux.
--smp 4,sockets=1,cores=2,threads=2
-What it does   : Allocates 4 vCPUs (2 physical cores, 2 threads per core).
-When to change : Adjust to match your host core/thread count (leave some
-headroom for the host OS).
--m 4096M + memory-backend-memfd,share=on
-What it does   : Allocates 4 GB RAM backed by shared memfd (required for
-blob=true & venus=true).
-When to change : Keep both -m and size= identical if changing RAM size
-(e.g., 8192M).
-[ STORAGE & PERFORMANCE ]
-iothread + aio=io_uring
-What it does   : Offloads disk I/O onto a dedicated host thread using Linux
-io_uring for fast package installs and compiles.
-When to change : Keep as-is on modern Linux kernels (5.10+).
-discard=on + discard=unmap
-What it does   : Enables TRIM so deleted files inside the guest shrink the
-.qcow2 file on your host.
-When to change : Run "sudo fstrim -av" (Linux) or "Optimize Drives"
-(Windows) inside the guest to reclaim space.
-virtio-rng-pci  (Linux only)
-What it does   : Feeds host /dev/urandom entropy to the guest so boot, SSH,
-and GPG keys never stall.
-When to change : Keep on Linux guests.
-4. COMMON TROUBLESHOOTING & SHORTCUTS
-Cursor trapped inside VM window:
-Press Ctrl + Alt + G to ungrab input.
-Toggle Fullscreen:
-Press Ctrl + Alt + F.
-Open UEFI Boot Menu:
-Spam Esc or F2 as soon as the TianoCore splash logo appears.
-Exit QEMU cleanly from terminal (-monitor stdio):
-Type "system_powerdown" (graceful ACPI shutdown) or "quit" (force stop)
-directly into the terminal running the script.
-Windows 11 DWM animations feel choppy:
-Disable transparency effects and window animations inside Windows
-(run SystemPropertiesPerformance.exe) to cut Venus composite overhead.
-No internet or VirtIO disk missing during Windows setup:
-Make sure VIRTIO_ISO (virtio-win.iso) is attached, click "Load driver" in
-the Windows installer, and load amd64\w11 from the VirtIO CD.
-================================================================================
+`swtpm` and `virt-firmware` are only needed for Secure Boot / TPM.
+Your CPU must have virtualization enabled and you need access to `/dev/kvm`.
+
+## Quick start
+
+Make the scripts executable once:
+
+```bash
+chmod +x *.sh Disk-create/*.sh UEFI-boot/*.sh
+```
+
+**Linux / Windows (non-secure) templates** create a missing disk and NVRAM file for you.
+The folder must already exist.
+
+```bash
+mkdir -p ~/vm
+DISK="$HOME/vm/arch.qcow2" VARS="$HOME/vm/arch_VARS.fd" ISO="$HOME/iso/arch.iso" \
+  ./AnyOS_AMD64-UEFI.sh
+```
+
+After installing, run it again without `ISO`.
+
+**Windows 11 Secure Boot** needs the files made first:
+
+1. `./Disk-create/mkdisk.sh` (64G or more, qcow2)
+2. `./UEFI-boot/mkovmf.sh` (answer `y` to Secure Boot)
+3. Edit `WIN_ISO`, `VIRTIO_ISO`, `WIN_DISK`, `WIN_VARS` at the top of the script
+4. `./Windows11-SecureBoot-TPM-AMD64_UEFI.sh`
+
+Keep the `.uuid` file and `.tpm` folder created next to your NVRAM file.
+
+## Configuration
+
+Edit the CONFIG block at the top, or override for one run: `RAM=8G CPUS=6 ./script.sh`.
+This applies to every VM script **except** the Windows 11 Secure Boot one, which you edit directly.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `DISK`, `VARS` | empty (required) | Disk image and UEFI NVRAM file |
+| `ISO` | empty | Installer ISO |
+| `CPUS` / `RAM` | `4` / `4G` | vCPUs and memory |
+| `VIRTIO` | `true` | `false` = SATA, e1000e, USB input (no drivers needed) |
+| `GPU3D` / `VENUS` | `true` / `true` | OpenGL 3D / Vulkan |
+| `GPU_MEM` | `1G` | Vulkan blob window |
+| `RES_X`, `RES_Y` | `1920`, `1080` | Guest resolution |
+| `DISPLAY_UI` | `sdl` | `sdl` or `gtk` |
+| `FULLSCREEN` | `false` | Start in fullscreen |
+| `MOUSE` | `tablet` | `tablet` for desktop, `mouse` for FPS games |
+| `AUDIO` | `pipewire` | `pipewire`, `pa` or `none` |
+| `NET` | `true` | `false` = no network |
+| `DRY_RUN` | `false` | Print the QEMU command without running it |
+| `EXTRA=()` | empty | Extra QEMU flags (edit in the file) |
+
+Script-specific:
+
+| Variable | Script | Meaning |
+|---|---|---|
+| `SSH_PORT` | AnyOS | Forward a local port to guest SSH |
+| `RDP_PORT` | Windows, dual | Forward a local port to guest Remote Desktop |
+| `VIRTIO_ISO` | Windows, dual | virtio-win driver ISO |
+| `DISK2`, `USB_DISK` | dual | Second OS disk and virtual USB (empty = off) |
+| `BOOT` | dual | Disk to boot first: `1` or `2` |
+
+Forking tip: give each VM its own `DISK` and `VARS`. For AnyOS, also change `UUID`.
+
+## Windows notes
+
+**Drivers during setup:** click "Load driver" and browse the virtio-win CD:
+`viostor\w11\amd64` (disk) and `NetKVM\w11\amd64` (network). Use `w10` for Windows 10.
+
+**3D acceleration:** the [Yttrium GPU driver](https://github.com/arehnman/yttrium-virtio-gpu/tree/yttrium-wddm2)
+(WDDM 2.0) is recommended for a smooth desktop. Before installing it, run this in an
+Administrator CMD and reboot:
+
+```
+bcdedit /set testsigning on
+```
+
+> **Warning:** test signing lowers Windows security. It also requires Secure Boot to be off,
+> so it does not work with the Windows 11 Secure Boot script.
+
+**Dual boot:** install each OS with only its own disk attached (as `DISK`, with `DISK2` empty),
+so each disk gets its own bootloader. Then attach both. Turn off Fast Startup in both.
+
+## Controls and troubleshooting
+
+| Problem / action | Fix |
+|---|---|
+| Release mouse and keyboard | `Ctrl + Alt + G` |
+| Toggle fullscreen | `Ctrl + Alt + F` |
+| UEFI menu | Press `Esc` at the boot splash |
+| Shut down cleanly | Type `system_powerdown` in the terminal (`quit` force stops) |
+| Black screen / GPU error | `VENUS=false`, then `GPU3D=false` |
+| Display stutters | `DISPLAY_UI=gtk` |
+| Disk error with `O_DIRECT` / invalid argument | Change `cache=none` to `cache=writeback` |
+| Free up host disk space | `sudo fstrim -av` (Linux) or "Optimize Drives" (Windows) |
+| Choppy Windows animations | Disable transparency and animations (`SystemPropertiesPerformance.exe`) |
+
+`VENUS`, `DISPLAY_UI` and `GPU3D` overrides do not apply to the Windows 11 Secure Boot script.
+
+Never run two VMs on the same disk file at once.
