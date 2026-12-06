@@ -1,39 +1,156 @@
 #!/bin/bash
+# AnyOS VM (x86_64, UEFI, QEMU/KVM)
+#   ./AnyOS_AMD64-UEFI.sh                        run
+#   RAM=8G CPUS=6 ./AnyOS_AMD64-UEFI.sh          override for one run
+#   DRY_RUN=true ./AnyOS_AMD64-UEFI.sh           print the command only
 set -euo pipefail
 
-export XDG_RUNTIME_DIR="/run/user/$(id -u)"
-export SDL_VIDEODRIVER=wayland
+# ================= CONFIG (fork me: edit this block) =================
+NAME="${NAME:-anyos}"
+UUID="${UUID:-7446f62c-b2d9-0563-fcc4-5c96923deece}"  # unique per VM
 
-ISO=""
-DISK=""
-VARS=""
+DISK="${DISK:-}"              # required, e.g. "$HOME/vm/anyos.qcow2"
+VARS="${VARS:-}"              # required, e.g. "$HOME/vm/anyos_VARS.fd"
+ISO="${ISO:-}"                # installer ISO; empty after install
+DISK_SIZE="${DISK_SIZE:-32G}" # used only if DISK does not exist yet
 
-# Auto-create 32G disk and dedicated UEFI NVRAM if missing
-# [ -f "$DEBIAN_DISK" ] || qemu-img create -f qcow2 "$DEBIAN_DISK" 32G
-# [ -f "$DEBIAN_VARS" ] || cp /usr/share/edk2/x64/OVMF_VARS.4m.fd "$DEBIAN_VARS"
+CPUS="${CPUS:-4}"             # vCPUs
+RAM="${RAM:-4G}"
 
-exec qemu-system-x86_64 -M q35,accel=kvm,vmport=off \
-  -name AnyOS_AMD64-UEFI -uuid 7446f62c-b2d9-0563-fcc4-5c96923deece \
-  -cpu host,+topoext \
-  -smp 4,sockets=1,cores=2,threads=2 \
-  -m 4096M \
-  -object memory-backend-memfd,id=mem1,size=4096M,share=on \
-  -machine memory-backend=mem1 \
-  -vga none \
-  -device virtio-vga-gl,hostmem=1G,blob=true,venus=true,edid=on,xres=1920,yres=1080 \
-  -display sdl,gl=on \
-  -device virtio-tablet-pci \
-  -device virtio-keyboard-pci \
-  -object iothread,id=iothread0 \
-  -device virtio-blk-pci,drive=sysdisk,iothread=iothread0,discard=on \
-  -drive file="$DISK",format=qcow2,if=none,id=sysdisk,cache=writeback,aio=io_uring,discard=unmap \
-  -object rng-random,id=rng0,filename=/dev/urandom \
-  -device virtio-rng-pci,rng=rng0 \
-  -audiodev pipewire,id=pwsnd \
-  -device ich9-intel-hda -device hda-duplex,audiodev=pwsnd \
-  -device virtio-net-pci,netdev=n0 -netdev user,id=n0,hostfwd=tcp::5900-:5900 \
-  -drive if=pflash,format=raw,readonly=on,file=/usr/share/edk2/x64/OVMF_CODE.4m.fd \
-  -drive if=pflash,format=raw,file="$VARS" \
-  -drive file="$ISO",format=raw,media=cdrom,readonly=on \
-  -monitor stdio \
+VIRTIO="${VIRTIO:-true}"      # false = SATA/e1000e/USB for guests without virtio
+GPU3D="${GPU3D:-true}"        # false = plain VGA, no 3D
+VENUS="${VENUS:-true}"        # Vulkan (needs GPU3D=true)
+GPU_MEM="${GPU_MEM:-1G}"      # Vulkan blob window
+RES_X="${RES_X:-1920}"
+RES_Y="${RES_Y:-1080}"
+DISPLAY_UI="${DISPLAY_UI:-sdl}"   # sdl | gtk
+FULLSCREEN="${FULLSCREEN:-false}"
+MOUSE="${MOUSE:-tablet}"      # tablet = desktop | mouse = FPS games
+AUDIO="${AUDIO:-pipewire}"    # pipewire | pa | none
+NET="${NET:-true}"
+SSH_PORT="${SSH_PORT:-}"      # e.g. 2222 (reachable from this PC only)
+
+EXTRA=()                      # any additional QEMU flags
+# =====================================================================
+
+OVMF_DIR="${OVMF_DIR:-/usr/share/edk2/x64}"
+DRY_RUN="${DRY_RUN:-false}"
+die() { echo "Error: $*" >&2; exit 1; }
+
+# ---- checks ----
+for v in VIRTIO GPU3D VENUS FULLSCREEN NET DRY_RUN; do
+  [[ "${!v}" == true || "${!v}" == false ]] || die "$v must be true or false."
+done
+[[ "$CPUS" =~ ^[1-9][0-9]*$ ]] || die "CPUS must be a positive number."
+[[ "$RAM" =~ ^[1-9][0-9]*[MG]$ ]] || die "RAM must look like 4096M or 4G."
+[[ -z "$SSH_PORT" || "$SSH_PORT" =~ ^[0-9]+$ ]] || die "SSH_PORT must be a number."
+[[ "$DISPLAY_UI" == sdl || "$DISPLAY_UI" == gtk ]] || die "DISPLAY_UI must be sdl or gtk."
+[[ "$MOUSE" == tablet || "$MOUSE" == mouse ]] || die "MOUSE must be tablet or mouse."
+[[ "$AUDIO" == pipewire || "$AUDIO" == pa || "$AUDIO" == none ]] || die "AUDIO must be pipewire, pa or none."
+[ -n "$DISK" ] || die "Set DISK."
+[ -n "$VARS" ] || die "Set VARS."
+[ -z "$ISO" ] || [ -f "$ISO" ] || die "ISO not found: $ISO"
+
+case "$DISK" in
+  *.qcow2) DISK_FMT=qcow2 ;;
+  *.raw) DISK_FMT=raw ;;
+  *) die "DISK must end in .qcow2 or .raw" ;;
+esac
+
+if [ "$DRY_RUN" = false ]; then
+  command -v qemu-system-x86_64 >/dev/null || die "QEMU not installed."
+  [ -w /dev/kvm ] || die "No access to /dev/kvm (enable virtualization / check permissions)."
+  [ -f "$OVMF_DIR/OVMF_CODE.4m.fd" ] || die "OVMF missing (install edk2-ovmf)."
+  # Create missing disk / NVRAM; existing files are never touched
+  [ -f "$DISK" ] || qemu-img create -f "$DISK_FMT" "$DISK" "$DISK_SIZE"
+  [ -f "$VARS" ] || cp "$OVMF_DIR/OVMF_VARS.4m.fd" "$VARS"
+fi
+
+# ---- CPU topology (SMT pairs when CPUS is even) ----
+CPU="host"
+THREADS=1
+if (( CPUS % 2 == 0 )); then
+  if grep -q AuthenticAMD /proc/cpuinfo; then CPU+=",+topoext"; THREADS=2
+  elif grep -q GenuineIntel /proc/cpuinfo; then THREADS=2
+  fi
+fi
+
+ARGS=(
+  -name "$NAME" -uuid "$UUID"
+  -machine q35,accel=kvm,vmport=off,memory-backend=mem1
+  -cpu "$CPU"
+  -smp "$CPUS,sockets=1,cores=$((CPUS / THREADS)),threads=$THREADS"
+  -m "$RAM"
+  -object "memory-backend-memfd,id=mem1,size=$RAM,share=on"
+  -drive "if=pflash,format=raw,unit=0,readonly=on,file=$OVMF_DIR/OVMF_CODE.4m.fd"
+  -drive "if=pflash,format=raw,unit=1,file=$VARS"
+  -drive "file=$DISK,format=$DISK_FMT,if=none,id=sysdisk,cache=none,aio=io_uring,discard=unmap"
   -boot menu=on
+  -monitor stdio
+)
+
+# ---- graphics ----
+UI="$DISPLAY_UI"
+if [ "$GPU3D" = true ]; then
+  GPU="virtio-vga-gl,edid=on,xres=$RES_X,yres=$RES_Y"
+  [ "$VENUS" = false ] || GPU+=",hostmem=$GPU_MEM,blob=true,venus=true"
+  UI+=",gl=on"
+else
+  GPU="VGA,edid=on,xres=$RES_X,yres=$RES_Y"
+fi
+[ "$FULLSCREEN" = false ] || UI+=",full-screen=on"
+ARGS+=(-vga none -device "$GPU" -display "$UI")
+
+# ---- disk + input ----
+if [ "$VIRTIO" = true ]; then
+  ARGS+=(
+    -object iothread,id=iothread0
+    -device virtio-blk-pci,drive=sysdisk,iothread=iothread0,discard=on,bootindex=1
+    -device virtio-keyboard-pci
+    -device "virtio-$MOUSE-pci"
+    -object rng-random,id=rng0,filename=/dev/urandom
+    -device virtio-rng-pci,rng=rng0
+  )
+  NIC=virtio-net-pci
+else
+  ARGS+=(
+    -device ide-hd,drive=sysdisk,bus=ide.1,bootindex=1
+    -device qemu-xhci
+    -device usb-kbd
+    -device "usb-$MOUSE"
+  )
+  NIC=e1000e
+fi
+
+# ---- installer ----
+if [ -n "$ISO" ]; then
+  ARGS+=(
+    -drive "file=$ISO,format=raw,if=none,id=cd0,media=cdrom,readonly=on"
+    -device ide-cd,drive=cd0,bus=ide.0,bootindex=2
+  )
+fi
+
+# ---- audio ----
+if [ "$AUDIO" != none ]; then
+  ARGS+=(-audiodev "$AUDIO,id=snd0" -device ich9-intel-hda -device hda-duplex,audiodev=snd0)
+fi
+
+# ---- network ----
+if [ "$NET" = true ]; then
+  NETDEV="user,id=n0"
+  [ -z "$SSH_PORT" ] || NETDEV+=",hostfwd=tcp:127.0.0.1:$SSH_PORT-:22"
+  ARGS+=(-netdev "$NETDEV" -device "$NIC,netdev=n0")
+else
+  ARGS+=(-nic none)
+fi
+
+# ---- host session ----
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+[ -z "${WAYLAND_DISPLAY:-}" ] || export SDL_VIDEODRIVER=wayland
+
+CMD=(qemu-system-x86_64 "${ARGS[@]}" "${EXTRA[@]}" "$@")
+if [ "$DRY_RUN" = true ]; then
+  printf '%q ' "${CMD[@]}"; echo
+  exit 0
+fi
+exec "${CMD[@]}"
