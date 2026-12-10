@@ -34,6 +34,8 @@ RES_Y="${RES_Y:-1080}"
 DISPLAY_UI="${DISPLAY_UI:-sdl}"   # sdl | gtk
 FULLSCREEN="${FULLSCREEN:-false}"
 MOUSE="${MOUSE:-tablet}"      # tablet = desktop | mouse = FPS games
+SHOW_CURSOR="${SHOW_CURSOR:-true}" # gtk + MOUSE=mouse: keep the cursor visible
+XWAYLAND="${XWAYLAND:-false}" # true = SDL via XWayland with MOUSE=mouse (try if the mouse is stuck)
 AUDIO="${AUDIO:-pipewire}"    # pipewire | pa | none
 NET="${NET:-true}"
 RDP_PORT="${RDP_PORT:-}"      # e.g. 3389 (reachable from this PC only)
@@ -46,7 +48,7 @@ DRY_RUN="${DRY_RUN:-false}"
 die() { echo "Error: $*" >&2; exit 1; }
 
 # ---- checks ----
-for v in VIRTIO GPU3D VENUS FULLSCREEN NET DRY_RUN; do
+for v in VIRTIO GPU3D VENUS FULLSCREEN SHOW_CURSOR XWAYLAND NET DRY_RUN; do
   [[ "${!v}" == true || "${!v}" == false ]] || die "$v must be true or false."
 done
 [[ "$CPUS" =~ ^[1-9][0-9]*$ ]] || die "CPUS must be a positive number."
@@ -153,6 +155,11 @@ else
   GPU="VGA,edid=on,xres=$RES_X,yres=$RES_Y"
 fi
 [ "$FULLSCREEN" = false ] || UI+=",full-screen=on"
+# QEMU's GTK window blanks the cursor while grabbed. Not for SDL: there,
+# show-cursor=on would also turn off relative mouse mode.
+if [ "$DISPLAY_UI" = gtk ] && [ "$MOUSE" = mouse ] && [ "$SHOW_CURSOR" = true ]; then
+  UI+=",show-cursor=on"
+fi
 ARGS+=(-vga none -device "$GPU" -display "$UI")
 
 # ---- disk + input ----
@@ -237,9 +244,10 @@ fi
 # ---- host session ----
 export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
 if [ -n "${WAYLAND_DISPLAY:-}" ]; then
-  if [ "$MOUSE" = mouse ] && [ -n "${DISPLAY:-}" ]; then
-    # Relative (gaming) mouse needs pointer warp/grab, which QEMU's native
-    # Wayland windows don't handle reliably: use XWayland for both SDL and GTK.
+  if [ "$MOUSE" = mouse ] && [ -n "${DISPLAY:-}" ] &&
+     { [ "$DISPLAY_UI" = gtk ] || [ "$XWAYLAND" = true ]; }; then
+    # GTK can't warp the pointer on native Wayland, so it uses XWayland.
+    # SDL stays native: on XWayland, warps can make the pointer drift or jump.
     export SDL_VIDEODRIVER=x11 GDK_BACKEND=x11
   else
     export SDL_VIDEODRIVER=wayland

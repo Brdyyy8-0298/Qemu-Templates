@@ -76,6 +76,8 @@ Edit the CONFIG block at the top, or override for one run: `RAM=8G CPUS=6 ./scri
 | `DISPLAY_UI` | `sdl` | `sdl` or `gtk` |
 | `FULLSCREEN` | `false` | Start in fullscreen |
 | `MOUSE` | `tablet` | `tablet` for desktop, `mouse` for FPS games |
+| `SHOW_CURSOR` | `true` | GTK with `MOUSE=mouse`: keep the cursor visible. `false` if an extra arrow shows in games |
+| `XWAYLAND` | `false` | SDL with `MOUSE=mouse`: run through XWayland (try if the mouse is stuck) |
 | `AUDIO` | `pipewire` | `pipewire`, `pa` or `none` |
 | `NET` | `true` | `false` = no network |
 | `DRY_RUN` | `false` | Print the QEMU command without running it |
@@ -126,7 +128,7 @@ so each disk gets its own bootloader. Then attach both. Turn off Fast Startup in
 
 | Problem / action | Fix |
 |---|---|
-| Gaming mouse (`MOUSE=mouse`) | Click inside the window to grab. On Wayland the scripts switch to XWayland |
+| Gaming mouse (`MOUSE=mouse`) | Click inside the window to grab. On Wayland, GTK uses XWayland; SDL stays native unless `XWAYLAND=true` |
 | Release mouse and keyboard | `Ctrl + Alt + G` |
 | Toggle fullscreen | `Ctrl + Alt + F` |
 | UEFI menu | Press `Esc` at the boot splash |
