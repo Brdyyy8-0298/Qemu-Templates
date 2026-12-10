@@ -66,6 +66,8 @@ Edit the CONFIG block at the top, or override for one run: `RAM=8G CPUS=6 ./scri
 |---|---|---|
 | `DISK`, `VARS` | empty (required) | Disk image and UEFI NVRAM file |
 | `ISO` | empty | Installer ISO |
+| `EXTRA_DISKS` | empty | Data disks, `:`-separated (`.qcow2` / `.raw`); missing files are created |
+| `EXTRA_DISK_SIZE` | `32G` | Size for newly created extra disks |
 | `CPUS` / `RAM` | `4` / `4G` | vCPUs and memory |
 | `VIRTIO` | `true` | `false` = SATA, e1000e, USB input (no drivers needed) |
 | `GPU3D` / `VENUS` | `true` / `true` | OpenGL 3D / Vulkan |
@@ -88,6 +90,16 @@ Script-specific:
 | `VIRTIO_ISO` | Windows, dual, Win11 | virtio-win driver ISO |
 | `DISK2`, `USB_DISK` | dual | Second OS disk and virtual USB (empty = off) |
 | `BOOT` | dual | Disk to boot first: `1` or `2` |
+
+Extra disks (all four VM scripts), added on top of `DISK`:
+
+```bash
+EXTRA_DISKS="$HOME/vm/data.qcow2:$HOME/vm/games.qcow2" EXTRA_DISK_SIZE=100G \
+DISK="$HOME/vm/arch.qcow2" VARS="$HOME/vm/arch_VARS.fd" ./AnyOS_AMD64-UEFI.sh
+```
+
+New disks are blank: partition and format them inside the guest. With `VIRTIO=false` the limit is 6.
+Detach extra disks while installing an OS so you don't pick the wrong one.
 
 Forking tip: give each VM its own `DISK` and `VARS`. For AnyOS, also change `UUID`.
 
@@ -114,6 +126,7 @@ so each disk gets its own bootloader. Then attach both. Turn off Fast Startup in
 
 | Problem / action | Fix |
 |---|---|
+| Gaming mouse (`MOUSE=mouse`) | Click inside the window to grab. On Wayland the scripts switch to XWayland |
 | Release mouse and keyboard | `Ctrl + Alt + G` |
 | Toggle fullscreen | `Ctrl + Alt + F` |
 | UEFI menu | Press `Esc` at the boot splash |

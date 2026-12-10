@@ -13,6 +13,8 @@ DISK="${DISK:-}"              # required, e.g. "$HOME/vm/anyos.qcow2"
 VARS="${VARS:-}"              # required, e.g. "$HOME/vm/anyos_VARS.fd"
 ISO="${ISO:-}"                # installer ISO; empty after install
 DISK_SIZE="${DISK_SIZE:-32G}" # used only if DISK does not exist yet
+EXTRA_DISKS="${EXTRA_DISKS:-}"  # data disks, ":"-separated, e.g. "$HOME/vm/data.qcow2:$HOME/vm/games.raw"
+EXTRA_DISK_SIZE="${EXTRA_DISK_SIZE:-32G}" # used only for missing files
 
 CPUS="${CPUS:-4}"             # vCPUs
 RAM="${RAM:-4G}"
@@ -57,12 +59,29 @@ case "$DISK" in
   *) die "DISK must end in .qcow2 or .raw" ;;
 esac
 
+# ---- extra data disks ----
+IFS=: read -ra DATA_DISKS <<< "$EXTRA_DISKS"
+SEEN=("$DISK")
+for i in "${!DATA_DISKS[@]}"; do
+  d="${DATA_DISKS[i]}"
+  [ -n "$d" ] || die "EXTRA_DISKS has an empty entry."
+  [[ "$d" == *.qcow2 || "$d" == *.raw ]] || die "$d must end in .qcow2 or .raw"
+  for s in "${SEEN[@]}"; do
+    [ -z "$s" ] || [ "$(realpath -m -- "$d")" != "$(realpath -m -- "$s")" ] || die "$d is attached twice."
+  done
+  SEEN+=("$d")
+done
+[ "$VIRTIO" = true ] || (( ${#DATA_DISKS[@]} <= 6 )) || die "VIRTIO=false supports at most 6 EXTRA_DISKS."
+
 if [ "$DRY_RUN" = false ]; then
   command -v qemu-system-x86_64 >/dev/null || die "QEMU not installed."
   [ -w /dev/kvm ] || die "No access to /dev/kvm (enable virtualization / check permissions)."
   [ -f "$OVMF_DIR/OVMF_CODE.4m.fd" ] || die "OVMF missing (install edk2-ovmf)."
   # Create missing disk / NVRAM; existing files are never touched
   [ -f "$DISK" ] || qemu-img create -f "$DISK_FMT" "$DISK" "$DISK_SIZE"
+  for d in "${DATA_DISKS[@]}"; do
+    [ -f "$d" ] || qemu-img create -f "${d##*.}" "$d" "$EXTRA_DISK_SIZE"
+  done
   [ -f "$VARS" ] || cp "$OVMF_DIR/OVMF_VARS.4m.fd" "$VARS"
 fi
 
@@ -122,6 +141,20 @@ else
   NIC=e1000e
 fi
 
+# ---- extra data disks (never bootable by default) ----
+if [ "$VIRTIO" = false ] && (( ${#DATA_DISKS[@]} )); then
+  ARGS+=(-device ich9-ahci,id=ahci1)   # separate controller, 6 free ports
+fi
+for i in "${!DATA_DISKS[@]}"; do
+  d="${DATA_DISKS[i]}"
+  ARGS+=(-drive "file=$d,format=${d##*.},if=none,id=data$i,cache=none,aio=io_uring,discard=unmap")
+  if [ "$VIRTIO" = true ]; then
+    ARGS+=(-device "virtio-blk-pci,drive=data$i,iothread=iothread0,discard=on,serial=data$i")
+  else
+    ARGS+=(-device "ide-hd,drive=data$i,bus=ahci1.$i,serial=data$i")
+  fi
+done
+
 # ---- installer ----
 if [ -n "$ISO" ]; then
   ARGS+=(
@@ -146,7 +179,15 @@ fi
 
 # ---- host session ----
 export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
-[ -z "${WAYLAND_DISPLAY:-}" ] || export SDL_VIDEODRIVER=wayland
+if [ -n "${WAYLAND_DISPLAY:-}" ]; then
+  if [ "$MOUSE" = mouse ] && [ -n "${DISPLAY:-}" ]; then
+    # Relative (gaming) mouse needs pointer warp/grab, which QEMU's native
+    # Wayland windows don't handle reliably: use XWayland for both SDL and GTK.
+    export SDL_VIDEODRIVER=x11 GDK_BACKEND=x11
+  else
+    export SDL_VIDEODRIVER=wayland
+  fi
+fi
 
 CMD=(qemu-system-x86_64 "${ARGS[@]}" "${EXTRA[@]}" "$@")
 if [ "$DRY_RUN" = true ]; then
