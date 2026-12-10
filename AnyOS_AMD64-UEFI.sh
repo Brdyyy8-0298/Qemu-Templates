@@ -30,6 +30,7 @@ FULLSCREEN="${FULLSCREEN:-false}"
 MOUSE="${MOUSE:-tablet}"      # tablet = desktop | mouse = FPS games
 SHOW_CURSOR="${SHOW_CURSOR:-true}" # gtk + MOUSE=mouse: keep the cursor visible
 XWAYLAND="${XWAYLAND:-false}" # true = SDL via XWayland with MOUSE=mouse (try if the mouse is stuck)
+WARP_FIX="${WARP_FIX:-true}"  # MOUSE=mouse: stop QEMU warping the pointer (drift fix)
 AUDIO="${AUDIO:-pipewire}"    # pipewire | pa | none
 NET="${NET:-true}"
 SSH_PORT="${SSH_PORT:-}"      # e.g. 2222 (reachable from this PC only)
@@ -42,7 +43,7 @@ DRY_RUN="${DRY_RUN:-false}"
 die() { echo "Error: $*" >&2; exit 1; }
 
 # ---- checks ----
-for v in VIRTIO GPU3D VENUS FULLSCREEN SHOW_CURSOR XWAYLAND NET DRY_RUN; do
+for v in VIRTIO GPU3D VENUS FULLSCREEN SHOW_CURSOR XWAYLAND WARP_FIX NET DRY_RUN; do
   [[ "${!v}" == true || "${!v}" == false ]] || die "$v must be true or false."
 done
 [[ "$CPUS" =~ ^[1-9][0-9]*$ ]] || die "CPUS must be a positive number."
@@ -202,4 +203,17 @@ if [ "$DRY_RUN" = true ]; then
   printf '%q ' "${CMD[@]}"; echo
   exit 0
 fi
+# ---- pointer warp fix (gaming mouse drift) ----
+if [ "$MOUSE" = mouse ] && [ "$WARP_FIX" = true ]; then
+  SRC="$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")/mouse-fix/nowarp.c"
+  SO="${XDG_CACHE_HOME:-$HOME/.cache}/qemu-templates/nowarp.so"
+  [ -f "$SRC" ] || die "Missing $SRC (or set WARP_FIX=false)."
+  if [ ! -f "$SO" ] || [ "$SRC" -nt "$SO" ]; then
+    command -v cc >/dev/null || die "C compiler needed for the mouse fix (install gcc, or set WARP_FIX=false)."
+    mkdir -p "$(dirname -- "$SO")"
+    cc -shared -fPIC -O2 -o "$SO" "$SRC" -ldl
+  fi
+  export LD_PRELOAD="$SO${LD_PRELOAD:+:$LD_PRELOAD}"
+fi
+
 exec "${CMD[@]}"
