@@ -3,7 +3,7 @@
 A QEMU/KVM template, awesome for those who are too lazy to type anything.
 Just for fun. A Linux host is recommended (written for Arch / CachyOS).
  
-Tested on : CachyOS AMD64, 8G RAM, 4Cores8Threads, Archlinux-like, KDE Plasma, Kernel 7.3.7-2-cachyos, Asus Vivobook Go 14 E1404FA
+Tested on : CachyOS AMD64, 8G RAM, 4Cores8Threads, KDE Plasma, Kernel 7.4.0-2-cachyos, E1404FA
 
 READ BEFORE RUNNING
 
