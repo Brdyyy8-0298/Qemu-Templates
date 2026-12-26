@@ -16,8 +16,7 @@ READ BEFORE RUNNING
 | `Disk-create/mkdisk.sh` | Create a virtual disk (qcow2 or raw) |
 | `UEFI-boot/mkovmf.sh` | Create a per-VM UEFI NVRAM file, with or without Secure Boot |
 | `AnyOS/<arch>/<BIOS\|UEFI>/` | Linux, BSD and other guests (`x86`, `x64`, `arm32`, `arm64`) |
-| `Windows/<arch>/<BIOS\|UEFI>/` | Windows guests (`x86`, `x64`) |
-| `lib/vm.sh` | Shared code for the BIOS, 32-bit and ARM scripts |
+| `Windows/<arch>/<BIOS\|UEFI>/` | Windows guests (`x86`, `x64`, `arm64` UEFI only) |
 | `docs/NixOS.md`, `nix/shell.nix` | NixOS setup |
 
 `x86` means 32-bit, `x64` means 64-bit. The four original scripts are in `AnyOS/x64/UEFI/` and `Windows/x64/UEFI/`.
@@ -28,11 +27,13 @@ READ BEFORE RUNNING
 DISK="$HOME/vm/bsd.qcow2" ISO="$HOME/iso/freebsd.iso" ./AnyOS/x64/BIOS/AnyOS-x64-BIOS.sh
 ```
 
-- UEFI ones also need `VARS`. They are lighter than the original scripts: no `FULLSCREEN`, resolution or mouse warp fix.
+- UEFI ones also need `VARS`. Every script is standalone with its own CONFIG block.
 - `DISPLAY_UI=none` gives a serial console. `VIRTIO=false` is for guests without virtio drivers (BSDs may need it).
 - ARM guests on an x86 PC are emulated, so they are slow. Use ARM images, not x86 ISOs.
 - ARM has no legacy BIOS, so the ARM "BIOS" scripts boot U-Boot (Debian/Ubuntu: `u-boot-qemu`, Arch: AUR `u-boot-qemu-bin`, or set `FW_CODE=`).
-- Windows 11 is 64-bit only. For Windows XP use `SOUND=ac97`.
+- `Windows/arm64/UEFI/` adds a TPM (needs `swtpm`, or `TPM=false`) but no Secure Boot, so Windows 11 setup may need the `LabConfig` `BypassSecureBootCheck` registry value. Attach `VIRTIO_ISO` for the network driver.
+- There are no Windows ARM BIOS or ARM32 scripts: Windows on ARM needs UEFI, and there is no regular ARM32 Windows installer for VMs.
+- Windows 11 has no 32-bit version. For Windows XP use `SOUND=ac97`.
 - macOS is not covered.
 
 ## Requirements
