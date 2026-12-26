@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Installs everything the QEMU/KVM templates need (QEMU, 3D/GPU libs, UEFI
 # firmware, TPM, tools). Works on Arch, Debian/Ubuntu, Fedora, RHEL-family,
 # openSUSE, Gentoo, Void and Alpine (and their derivatives).
@@ -41,6 +41,7 @@ ID=""; ID_LIKE=""; PRETTY_NAME=""
 # shellcheck disable=SC1090
 . "$OS_RELEASE"
 IDS=" $ID $ID_LIKE "
+[ "$ID" != nixos ] || die "NixOS: follow docs/NixOS.md instead (nix-shell nix/shell.nix)."
 case "$IDS" in
   *" arch "*|*" cachyos "*)            FAMILY=arch ;;
   *" rhel "*|*" centos "*)             FAMILY=rhel ;;

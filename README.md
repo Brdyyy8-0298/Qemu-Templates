@@ -15,12 +15,29 @@ READ BEFORE RUNNING
 |---|---|
 | `Disk-create/mkdisk.sh` | Create a virtual disk (qcow2 or raw) |
 | `UEFI-boot/mkovmf.sh` | Create a per-VM UEFI NVRAM file, with or without Secure Boot |
-| `AnyOS_AMD64-UEFI.sh` | Linux and other guests |
-| `Windows-Modern-UEFI-AMD64.sh` | Windows, single disk, no Secure Boot/TPM |
-| `Windows-dual-Modern-AMD64_UEFI.sh` | Windows, two disks + virtual USB, no Secure Boot/TPM |
-| `Windows11-SecureBoot-TPM-AMD64_UEFI.sh` | Windows 11, Secure Boot + TPM 2.0 |
+| `AnyOS/<arch>/<BIOS\|UEFI>/` | Linux, BSD and other guests (`x86`, `x64`, `arm32`, `arm64`) |
+| `Windows/<arch>/<BIOS\|UEFI>/` | Windows guests (`x86`, `x64`) |
+| `lib/vm.sh` | Shared code for the BIOS, 32-bit and ARM scripts |
+| `docs/NixOS.md`, `nix/shell.nix` | NixOS setup |
+
+`x86` means 32-bit, `x64` means 64-bit. The four original scripts are in `AnyOS/x64/UEFI/` and `Windows/x64/UEFI/`.
+
+## Newer scripts (BIOS, 32-bit, ARM)
+
+```bash
+DISK="$HOME/vm/bsd.qcow2" ISO="$HOME/iso/freebsd.iso" ./AnyOS/x64/BIOS/AnyOS-x64-BIOS.sh
+```
+
+- UEFI ones also need `VARS`. They are lighter than the original scripts: no `FULLSCREEN`, resolution or mouse warp fix.
+- `DISPLAY_UI=none` gives a serial console. `VIRTIO=false` is for guests without virtio drivers (BSDs may need it).
+- ARM guests on an x86 PC are emulated, so they are slow. Use ARM images, not x86 ISOs.
+- ARM has no legacy BIOS, so the ARM "BIOS" scripts boot U-Boot (Debian/Ubuntu: `u-boot-qemu`, Arch: AUR `u-boot-qemu-bin`, or set `FW_CODE=`).
+- Windows 11 is 64-bit only. For Windows XP use `SOUND=ac97`.
+- macOS is not covered.
 
 ## Requirements
+
+NixOS: see [docs/NixOS.md](docs/NixOS.md). For ARM guests also install your distro's ARM QEMU and firmware packages.
 
 ```bash
 sudo pacman -S --needed qemu-desktop virglrenderer edk2-ovmf util-linux swtpm virt-firmware gcc
@@ -34,7 +51,7 @@ Your CPU must have virtualization enabled and you need access to `/dev/kvm`.
 Make the scripts executable once:
 
 ```bash
-chmod +x *.sh Disk-create/*.sh UEFI-boot/*.sh
+chmod +x *.sh Disk-create/*.sh UEFI-boot/*.sh AnyOS/*/*/*.sh Windows/*/*/*.sh
 ```
 
 **Linux / Windows (non-secure) templates** create a missing disk and NVRAM file for you.
@@ -43,7 +60,7 @@ The folder must already exist.
 ```bash
 mkdir -p ~/vm
 DISK="$HOME/vm/arch.qcow2" VARS="$HOME/vm/arch_VARS.fd" ISO="$HOME/iso/arch.iso" \
-  ./AnyOS_AMD64-UEFI.sh
+  ./AnyOS/x64/UEFI/AnyOS_AMD64-UEFI.sh
 ```
 
 After installing, run it again without `ISO`.
@@ -53,7 +70,7 @@ After installing, run it again without `ISO`.
 ```bash
 DISK="$HOME/vm/win11.qcow2" VARS="$HOME/vm/win11_secboot.fd" \
 ISO="$HOME/iso/win11.iso" VIRTIO_ISO="$HOME/iso/virtio-win.iso" \
-  ./Windows11-SecureBoot-TPM-AMD64_UEFI.sh
+  ./Windows/x64/UEFI/Windows11-SecureBoot-TPM-AMD64_UEFI.sh
 ```
 
 Keep the `.uuid` file and `.tpm` folder created next to your NVRAM file.
@@ -98,7 +115,7 @@ Extra disks (all four VM scripts), added on top of `DISK`:
 
 ```bash
 EXTRA_DISKS="$HOME/vm/data.qcow2:$HOME/vm/games.qcow2" EXTRA_DISK_SIZE=100G \
-DISK="$HOME/vm/arch.qcow2" VARS="$HOME/vm/arch_VARS.fd" ./AnyOS_AMD64-UEFI.sh
+DISK="$HOME/vm/arch.qcow2" VARS="$HOME/vm/arch_VARS.fd" ./AnyOS/x64/UEFI/AnyOS_AMD64-UEFI.sh
 ```
 
 New disks are blank: partition and format them inside the guest. With `VIRTIO=false` the limit is 6.

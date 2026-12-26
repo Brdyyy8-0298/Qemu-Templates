@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Windows VM (x86_64, UEFI, QEMU/KVM). No Secure Boot/TPM.
 #   ./Windows-Modern-UEFI-AMD64.sh                     run
 #   RAM=8G CPUS=6 ./Windows-Modern-UEFI-AMD64.sh       override for one run
@@ -87,7 +87,7 @@ if [ "$DRY_RUN" = false ]; then
   for d in "${DATA_DISKS[@]}"; do
     [ -f "$d" ] || qemu-img create -f "${d##*.}" "$d" "$EXTRA_DISK_SIZE"
   done
-  [ -f "$VARS" ] || cp "$OVMF_DIR/OVMF_VARS.4m.fd" "$VARS"
+  [ -f "$VARS" ] || install -m 644 "$OVMF_DIR/OVMF_VARS.4m.fd" "$VARS"
 fi
 
 # ---- stable UUID (a new one each boot can upset activation) ----

@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Creates a per-VM UEFI NVRAM file, with or without Secure Boot keys.
 set -euo pipefail
 

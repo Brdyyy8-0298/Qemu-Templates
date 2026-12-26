@@ -1,31 +1,25 @@
-#!/bin/bash
-# Windows dual-boot VM (x86_64, UEFI, QEMU/KVM). No Secure Boot/TPM.
-#   ./Windows-dual-Modern-AMD64_UEFI.sh                     run
-#   RAM=8G CPUS=6 ./Windows-dual-Modern-AMD64_UEFI.sh       override for one run
-#   DRY_RUN=true ./Windows-dual-Modern-AMD64_UEFI.sh        print the command only
+#!/usr/bin/env bash
+# AnyOS VM (x86_64, UEFI, QEMU/KVM)
+#   ./AnyOS_AMD64-UEFI.sh                        run
+#   RAM=8G CPUS=6 ./AnyOS_AMD64-UEFI.sh          override for one run
+#   DRY_RUN=true ./AnyOS_AMD64-UEFI.sh           print the command only
 set -euo pipefail
 
 # ================= CONFIG (fork me: edit this block) =================
-NAME="${NAME:-windows-dual}"
-UUID="${UUID:-}"              # empty = generate once, saved next to VARS
+NAME="${NAME:-anyos}"
+UUID="${UUID:-7446f62c-b2d9-0563-fcc4-5c96923deece}"  # unique per VM
 
-DISK="${DISK:-}"              # required, e.g. "$HOME/vm/win11.qcow2"
-DISK2="${DISK2:-}"            # second OS, e.g. "$HOME/vm/win10.qcow2" (empty = off)
-USB_DISK="${USB_DISK:-}"      # virtual USB stick (empty = off)
-BOOT="${BOOT:-1}"             # which disk boots first: 1 or 2
-VARS="${VARS:-}"              # required, e.g. "$HOME/vm/win_VARS.fd"
-ISO="${ISO:-}"                # Windows ISO; empty after install
-VIRTIO_ISO="${VIRTIO_ISO:-}"  # virtio-win.iso (drivers)
-DISK_SIZE="${DISK_SIZE:-50G}" # sizes are used only for missing files
-DISK2_SIZE="${DISK2_SIZE:-50G}"
-USB_SIZE="${USB_SIZE:-16G}"
+DISK="${DISK:-}"              # required, e.g. "$HOME/vm/anyos.qcow2"
+VARS="${VARS:-}"              # required, e.g. "$HOME/vm/anyos_VARS.fd"
+ISO="${ISO:-}"                # installer ISO; empty after install
+DISK_SIZE="${DISK_SIZE:-32G}" # used only if DISK does not exist yet
 EXTRA_DISKS="${EXTRA_DISKS:-}"  # data disks, ":"-separated, e.g. "$HOME/vm/data.qcow2:$HOME/vm/games.raw"
 EXTRA_DISK_SIZE="${EXTRA_DISK_SIZE:-32G}" # used only for missing files
 
 CPUS="${CPUS:-4}"             # vCPUs
 RAM="${RAM:-4G}"
 
-VIRTIO="${VIRTIO:-true}"      # false = SATA/e1000e/USB, no drivers needed
+VIRTIO="${VIRTIO:-true}"      # false = SATA/e1000e/USB for guests without virtio
 GPU3D="${GPU3D:-true}"        # false = plain VGA, no 3D
 VENUS="${VENUS:-true}"        # Vulkan (needs GPU3D=true)
 GPU_MEM="${GPU_MEM:-1G}"      # Vulkan blob window
@@ -39,7 +33,7 @@ XWAYLAND="${XWAYLAND:-false}" # true = SDL via XWayland with MOUSE=mouse (try if
 WARP_FIX="${WARP_FIX:-true}"  # MOUSE=mouse: stop QEMU warping the pointer (drift fix)
 AUDIO="${AUDIO:-pipewire}"    # pipewire | pa | none
 NET="${NET:-true}"
-RDP_PORT="${RDP_PORT:-}"      # e.g. 3389 (reachable from this PC only)
+SSH_PORT="${SSH_PORT:-}"      # e.g. 2222 (reachable from this PC only)
 
 EXTRA=()                      # any additional QEMU flags
 # =====================================================================
@@ -54,34 +48,23 @@ for v in VIRTIO GPU3D VENUS FULLSCREEN SHOW_CURSOR XWAYLAND WARP_FIX NET DRY_RUN
 done
 [[ "$CPUS" =~ ^[1-9][0-9]*$ ]] || die "CPUS must be a positive number."
 [[ "$RAM" =~ ^[1-9][0-9]*[MG]$ ]] || die "RAM must look like 4096M or 4G."
-[[ -z "$RDP_PORT" || "$RDP_PORT" =~ ^[0-9]+$ ]] || die "RDP_PORT must be a number."
+[[ -z "$SSH_PORT" || "$SSH_PORT" =~ ^[0-9]+$ ]] || die "SSH_PORT must be a number."
 [[ "$DISPLAY_UI" == sdl || "$DISPLAY_UI" == gtk ]] || die "DISPLAY_UI must be sdl or gtk."
 [[ "$MOUSE" == tablet || "$MOUSE" == mouse ]] || die "MOUSE must be tablet or mouse."
 [[ "$AUDIO" == pipewire || "$AUDIO" == pa || "$AUDIO" == none ]] || die "AUDIO must be pipewire, pa or none."
 [ -n "$DISK" ] || die "Set DISK."
 [ -n "$VARS" ] || die "Set VARS."
 [ -z "$ISO" ] || [ -f "$ISO" ] || die "ISO not found: $ISO"
-[ -z "$VIRTIO_ISO" ] || [ -f "$VIRTIO_ISO" ] || die "VIRTIO_ISO not found: $VIRTIO_ISO"
 
-[[ "$BOOT" == 1 || "$BOOT" == 2 ]] || die "BOOT must be 1 or 2."
-[[ "$BOOT" == 1 || -n "$DISK2" ]] || die "BOOT=2 needs DISK2."
-[[ -z "$DISK2" || "$DISK2" != "$DISK" ]] || die "DISK2 must differ from DISK."
-[[ -z "$USB_DISK" || ( "$USB_DISK" != "$DISK" && "$USB_DISK" != "$DISK2" ) ]] || die "USB_DISK must be its own file."
-
-fmt() {
-  case "$1" in
-    *.qcow2) echo qcow2 ;;
-    *.raw) echo raw ;;
-    *) die "$1 must end in .qcow2 or .raw" ;;
-  esac
-}
-DISK_FMT=$(fmt "$DISK")
-[ -z "$DISK2" ] || DISK2_FMT=$(fmt "$DISK2")
-[ -z "$USB_DISK" ] || USB_FMT=$(fmt "$USB_DISK")
+case "$DISK" in
+  *.qcow2) DISK_FMT=qcow2 ;;
+  *.raw) DISK_FMT=raw ;;
+  *) die "DISK must end in .qcow2 or .raw" ;;
+esac
 
 # ---- extra data disks ----
 IFS=: read -ra DATA_DISKS <<< "$EXTRA_DISKS"
-SEEN=("$DISK" "$DISK2" "$USB_DISK")
+SEEN=("$DISK")
 for i in "${!DATA_DISKS[@]}"; do
   d="${DATA_DISKS[i]}"
   [ -n "$d" ] || die "EXTRA_DISKS has an empty entry."
@@ -102,23 +85,11 @@ if [ "$DRY_RUN" = false ]; then
   for d in "${DATA_DISKS[@]}"; do
     [ -f "$d" ] || qemu-img create -f "${d##*.}" "$d" "$EXTRA_DISK_SIZE"
   done
-  [ -z "$DISK2" ] || [ -f "$DISK2" ] || qemu-img create -f "$DISK2_FMT" "$DISK2" "$DISK2_SIZE"
-  [ -z "$USB_DISK" ] || [ -f "$USB_DISK" ] || qemu-img create -f "$USB_FMT" "$USB_DISK" "$USB_SIZE"
-  [ -f "$VARS" ] || cp "$OVMF_DIR/OVMF_VARS.4m.fd" "$VARS"
-fi
-
-# ---- stable UUID (a new one each boot can upset activation) ----
-if [ -z "$UUID" ]; then
-  UUID_FILE="${VARS%.fd}.uuid"
-  if [ -s "$UUID_FILE" ]; then UUID="$(cat "$UUID_FILE")"
-  else
-    UUID="$(cat /proc/sys/kernel/random/uuid)"
-    [ "$DRY_RUN" = true ] || echo "$UUID" > "$UUID_FILE"
-  fi
+  [ -f "$VARS" ] || install -m 644 "$OVMF_DIR/OVMF_VARS.4m.fd" "$VARS"
 fi
 
 # ---- CPU topology (SMT pairs when CPUS is even) ----
-CPU="host,hv-passthrough"   # Hyper-V enlightenments
+CPU="host"
 THREADS=1
 if (( CPUS % 2 == 0 )); then
   if grep -q AuthenticAMD /proc/cpuinfo; then CPU+=",+topoext"; THREADS=2
@@ -126,12 +97,7 @@ if (( CPUS % 2 == 0 )); then
   fi
 fi
 
-# CD is always bootindex 2, so an empty first disk falls through to it
-BOOT1=1; BOOT2=3
-[ "$BOOT" = 1 ] || { BOOT1=3; BOOT2=1; }
-
 ARGS=(
-  -device qemu-xhci,id=xhci
   -name "$NAME" -uuid "$UUID"
   -machine q35,accel=kvm,vmport=off,memory-backend=mem1
   -cpu "$CPU"
@@ -141,7 +107,6 @@ ARGS=(
   -drive "if=pflash,format=raw,unit=0,readonly=on,file=$OVMF_DIR/OVMF_CODE.4m.fd"
   -drive "if=pflash,format=raw,unit=1,file=$VARS"
   -drive "file=$DISK,format=$DISK_FMT,if=none,id=sysdisk,cache=none,aio=io_uring,discard=unmap"
-  -rtc base=localtime,driftfix=slew
   -boot menu=on
   -monitor stdio
 )
@@ -167,36 +132,21 @@ ARGS+=(-vga none -device "$GPU" -display "$UI")
 if [ "$VIRTIO" = true ]; then
   ARGS+=(
     -object iothread,id=iothread0
-    -device "virtio-blk-pci,drive=sysdisk,iothread=iothread0,discard=on,bootindex=$BOOT1"
+    -device virtio-blk-pci,drive=sysdisk,iothread=iothread0,discard=on,bootindex=1
     -device virtio-keyboard-pci
     -device "virtio-$MOUSE-pci"
+    -object rng-random,id=rng0,filename=/dev/urandom
+    -device virtio-rng-pci,rng=rng0
   )
   NIC=virtio-net-pci
 else
   ARGS+=(
-    -device "ide-hd,drive=sysdisk,bus=ide.1,bootindex=$BOOT1"
-    -device usb-kbd,bus=xhci.0
-    -device "usb-$MOUSE,bus=xhci.0"
+    -device ide-hd,drive=sysdisk,bus=ide.1,bootindex=1
+    -device qemu-xhci
+    -device usb-kbd
+    -device "usb-$MOUSE"
   )
   NIC=e1000e
-fi
-
-# ---- second OS disk ----
-if [ -n "$DISK2" ]; then
-  ARGS+=(-drive "file=$DISK2,format=$DISK2_FMT,if=none,id=disk2,cache=none,aio=io_uring,discard=unmap")
-  if [ "$VIRTIO" = true ]; then
-    ARGS+=(-device "virtio-blk-pci,drive=disk2,iothread=iothread0,discard=on,bootindex=$BOOT2")
-  else
-    ARGS+=(-device "ide-hd,drive=disk2,bus=ide.3,bootindex=$BOOT2")
-  fi
-fi
-
-# ---- virtual USB stick ----
-if [ -n "$USB_DISK" ]; then
-  ARGS+=(
-    -drive "file=$USB_DISK,format=$USB_FMT,if=none,id=usbdisk1"
-    -device usb-storage,bus=xhci.0,drive=usbdisk1,removable=on
-  )
 fi
 
 # ---- extra data disks (never bootable by default) ----
@@ -221,13 +171,6 @@ if [ -n "$ISO" ]; then
   )
 fi
 
-if [ -n "$VIRTIO_ISO" ]; then
-  ARGS+=(
-    -drive "file=$VIRTIO_ISO,format=raw,if=none,id=cd1,media=cdrom,readonly=on"
-    -device ide-cd,drive=cd1,bus=ide.2
-  )
-fi
-
 # ---- audio ----
 if [ "$AUDIO" != none ]; then
   ARGS+=(-audiodev "$AUDIO,id=snd0" -device ich9-intel-hda -device hda-duplex,audiodev=snd0)
@@ -236,7 +179,7 @@ fi
 # ---- network ----
 if [ "$NET" = true ]; then
   NETDEV="user,id=n0"
-  [ -z "$RDP_PORT" ] || NETDEV+=",hostfwd=tcp:127.0.0.1:$RDP_PORT-:3389"
+  [ -z "$SSH_PORT" ] || NETDEV+=",hostfwd=tcp:127.0.0.1:$SSH_PORT-:22"
   ARGS+=(-netdev "$NETDEV" -device "$NIC,netdev=n0")
 else
   ARGS+=(-nic none)

@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Windows 11 VM (x86_64, UEFI Secure Boot + TPM 2.0, QEMU/KVM)
 # Also needs: swtpm virt-firmware
 #   ./Windows11-SecureBoot-TPM-AMD64_UEFI.sh                     run
