@@ -13,6 +13,7 @@ READ BEFORE RUNNING
 
 | File | Purpose |
 |---|---|
+| `manager/` | Keyboard-driven **TUI VM Manager** (zero external deps, libvirt-free, no X/Wayland needed) |
 | `Disk-create/mkdisk.sh` | Create a virtual disk (qcow2 or raw) |
 | `UEFI-boot/mkovmf.sh` | Create a per-VM UEFI NVRAM file, with or without Secure Boot |
 | `AnyOS/<arch>/<BIOS\|UEFI>/` | Linux, BSD and other guests (`x86`, `x64`, `arm32`, `arm64`) |
@@ -20,6 +21,101 @@ READ BEFORE RUNNING
 | `docs/NixOS.md`, `nix/shell.nix` | NixOS setup |
 
 `x86` means 32-bit, `x64` means 64-bit. The four original scripts are in `AnyOS/x64/UEFI/` and `Windows/x64/UEFI/`.
+
+## TUI VM Manager (Recommended Easy Way)
+
+A fast, keyboard-driven terminal VM manager lives in [`manager/`](manager/). It wraps the scripts in this repo directly (passing only the environment variables each script supports), works over SSH / bare TTY / tmux with **no X/Wayland dependency**, and needs **no root and no libvirt**.
+
+It uses Python's standard library only (`python3` 3.11+ with `curses` and `tomllib` — nothing to `pip install`).
+
+### Run it
+
+```bash
+./manager/vm-manager
+```
+
+Or install it as `vm-manager` on your `PATH`:
+
+```bash
+# Arch / CachyOS (editable user install, no root)
+pip install --user --no-build-isolation --no-deps -e ./manager
+
+# Or just symlink the launcher
+ln -s "$PWD/manager/vm-manager" ~/.local/bin/vm-manager
+```
+
+On NixOS, run it from inside `nix-shell nix/shell.nix`:
+
+```bash
+nix-shell nix/shell.nix --run ./manager/vm-manager
+```
+
+### What it gives you
+
+- **Split Aethxl-style TUI:** VM list on the left (running/paused/stopped, vCPUs, RAM, `[P]` persistent / `[T]` temporary), full config and live warnings on the right (missing ISO, free host RAM, `/dev/kvm` access, Secure Boot `_secboot.fd` mismatch, disk conflicts, non-native arch emulation).
+- **Guided create wizard (`n`):** pick OS → architecture → BIOS/UEFI → matching script → starting preset (built-in `low`/`mid`/`high` or your own TOML presets). Every field stays editable.
+- **Full customization (`e`):** edit every script env var (`CPUS`, `RAM`, `DISK`, `VARS`, `ISO`, `VIRTIO_ISO`, `EXTRA_DISKS`, `DISK2`/`USB_DISK`/`BOOT`, `GPU3D`, `VENUS`, `DISPLAY_UI`, `MOUSE`, `AUDIO`, `SOUND`, `NET`, `SSH_PORT`, `RDP_PORT`, `ACCEL`, `OVMF_DIR`, `FW_CODE`, `FW_VARS`, `UBOOT`), plus **extra QEMU flags**, **arbitrary extra env vars**, and a **custom script path** per VM.
+- **Security toggles:** Secure Boot NVRAM (`_secboot.fd`), TPM 2.0 (`swtpm`), QEMU seccomp sandbox (`-sandbox on,obsolete=deny,...`), temporary snapshot mode (`-snapshot`), `-no-shutdown`, start paused (`-S`), offline networking (`NET=false`).
+- **Disk manager (`D`):** create, attach existing, detach, inspect (`qemu-img info`), and resize (warns before shrinking).
+- **ISO / file browser:** browse directories right in the terminal for ISOs, VirtIO ISOs, disks, NVRAM, custom scripts, and JSON import files.
+- **UEFI NVRAM helper (`N`):** auto-creates missing NVRAM on start or manually (Secure Boot files always end in `_secboot.fd`).
+- **Background lifecycle via QMP:** VMs run detached with a per-VM log (`l`) and QMP socket for graceful ACPI shutdown (`s`), force stop (`K`), pause/resume (`p`), and reset (`R`). Refuses to start two VMs on the same disk.
+- **Safe clone & delete:** cloning copies disk(s), NVRAM, generates a fresh UUID, and isolates `.tpm` state. Deleting asks twice — once for the VM entry, and **separately** before deleting disk/NVRAM/TPM files.
+- **Command preview (`v`):** runs the real script with `DRY_RUN=true` and shows both the invocation and expanded QEMU command.
+- **Search (`/`), themes (`T`), JSON export/import (`x` / `j`).**
+
+### Default keybindings (all customizable)
+
+Arrow keys are the default for navigation (no `hjkl` required). Edit `[keybindings]` in `~/.config/qemu-templates-manager/config.toml` to change any key.
+
+| Key | Action |
+|---|---|
+| `↑` / `↓` | Select VM / move cursor |
+| `Enter` | Start selected VM (or open/edit in modals) |
+| `s` / `K` | Graceful ACPI shutdown / Force stop |
+| `p` / `R` | Pause or resume / Reset VM |
+| `n` | Guided new VM wizard (`1`/`2`/`3` quick preset) |
+| `e` | Edit full VM config |
+| `D` | Virtual disk manager (create/attach/detach/resize) |
+| `c` / `d` | Clone VM / Delete VM (separate disk-file confirm) |
+| `t` | Toggle temporary mode (`-snapshot`) |
+| `m` | Toggle TTY text mode (`DISPLAY_UI=none`, serial console) |
+| `N` | Create UEFI NVRAM file |
+| `v` | Show QEMU command (`DRY_RUN=true`) |
+| `l` | View / refresh / clear per-VM log |
+| `/` | Search / filter VM list |
+| `x` / `j` | Export / import VM config (JSON) |
+| `T` | Cycle color theme |
+| `?` | Show config paths & active keybindings |
+| `r` / `q` | Refresh states / Quit |
+
+### Config file (TOML)
+
+On first run the manager generates `~/.config/qemu-templates-manager/config.toml` (regenerate with `./manager/vm-manager --init-config --force`). You can configure:
+
+- `[paths]` — `scripts_dir`, `vm_dir`, `iso_dir`, `ovmf_dir`, `ovmf_secboot_dir`, `log_dir`, `vms_file`
+- `[ui]` — `theme` (`aethxl`, `dracula`, `nord`, `gruvbox`, `catppuccin`, `mono`, or your own), `refresh_interval_sec`
+- `[defaults]` — `display_ui`, `audio`, `disk_format`, `sandbox`, `auto_create_nvram`, `confirm_delete`, `qmp_timeout_sec`
+- `[keybindings]` — remap any action (`UP`, `DOWN`, `ENTER`, `F5`, `CTRL+K`, or single characters)
+- `[presets.<name>]` — add user-defined presets or override `low` / `mid` / `high`
+- `[themes.<name>]` — define custom color palettes
+
+Non-interactive CLI helpers are also available:
+
+```bash
+./manager/vm-manager --text          # ASCII-safe monochrome UI for bare Linux TTYs
+./manager/vm-manager --list
+./manager/vm-manager --dry-run my-vm
+./manager/vm-manager --config /path/to/config.toml
+```
+
+For TTY-only VMs, press **`m`** on a VM (or set `DISPLAY_UI=none` in the editor). Starting it suspends the manager and runs the VM's serial console right in your terminal (`Ctrl+A` then `X` to quit, `Ctrl+A` then `C` for QEMU monitor). Note that the guest OS must output to serial (`console=ttyS0` on Linux); Windows guests normally need `sdl`/`gtk`.
+
+Run the manager tests:
+
+```bash
+python3 -m unittest discover -s manager/tests -v
+```
 
 ## Newer scripts (BIOS, 32-bit, ARM)
 
@@ -153,8 +249,10 @@ so each disk gets its own bootloader. Then attach both. Turn off Fast Startup in
 | UEFI menu | Press `Esc` at the boot splash |
 | Shut down cleanly | Type `system_powerdown` in the terminal (`quit` force stops) |
 | Black screen / GPU error | `VENUS=false`, then `GPU3D=false` |
+| Guest hangs at `Triggering uevents...` | Set `sandbox = off` (or `on`, not `strict`), try `VENUS=false` / `GPU3D=false`, and leave at least ~1 GB host RAM free |
 | Display stutters | `DISPLAY_UI=gtk` |
 | Disk error with `O_DIRECT` / invalid argument | Change `cache=none` to `cache=writeback` |
+| `virt/tdx: TDX not supported by the host platform` | Harmless Linux kernel message on AMD and consumer Intel CPUs (Intel TDX is Xeon confidential-computing hardware). Safe to ignore; it does not stop the guest from booting. |
 | Free up host disk space | `sudo fstrim -av` (Linux) or "Optimize Drives" (Windows) |
 | Choppy Windows animations | Disable transparency and animations (`SystemPropertiesPerformance.exe`) |
 

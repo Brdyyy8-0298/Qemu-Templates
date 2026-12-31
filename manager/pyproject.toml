@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "qemu-templates-manager"
+version = "0.1.0"
+description = "Keyboard-driven, libvirt-free TUI VM manager for Qemu-Templates"
+requires-python = ">=3.11"
+readme = "../README.md"
+license = { text = "MIT" }
+# Zero required third-party dependencies — Python stdlib only (curses, tomllib, json, socket).
+dependencies = []
+
+[project.scripts]
+vm-manager = "vm_manager.__main__:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["vm_manager*"]

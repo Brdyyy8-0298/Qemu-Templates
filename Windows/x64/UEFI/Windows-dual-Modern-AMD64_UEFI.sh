@@ -31,7 +31,7 @@ VENUS="${VENUS:-true}"        # Vulkan (needs GPU3D=true)
 GPU_MEM="${GPU_MEM:-1G}"      # Vulkan blob window
 RES_X="${RES_X:-1920}"
 RES_Y="${RES_Y:-1080}"
-DISPLAY_UI="${DISPLAY_UI:-sdl}"   # sdl | gtk
+DISPLAY_UI="${DISPLAY_UI:-sdl}"   # sdl | gtk | none (serial console)
 FULLSCREEN="${FULLSCREEN:-false}"
 MOUSE="${MOUSE:-tablet}"      # tablet = desktop | mouse = FPS games
 SHOW_CURSOR="${SHOW_CURSOR:-true}" # gtk + MOUSE=mouse: keep the cursor visible
@@ -55,7 +55,7 @@ done
 [[ "$CPUS" =~ ^[1-9][0-9]*$ ]] || die "CPUS must be a positive number."
 [[ "$RAM" =~ ^[1-9][0-9]*[MG]$ ]] || die "RAM must look like 4096M or 4G."
 [[ -z "$RDP_PORT" || "$RDP_PORT" =~ ^[0-9]+$ ]] || die "RDP_PORT must be a number."
-[[ "$DISPLAY_UI" == sdl || "$DISPLAY_UI" == gtk ]] || die "DISPLAY_UI must be sdl or gtk."
+[[ "$DISPLAY_UI" == sdl || "$DISPLAY_UI" == gtk || "$DISPLAY_UI" == none ]] || die "DISPLAY_UI must be sdl, gtk or none."
 [[ "$MOUSE" == tablet || "$MOUSE" == mouse ]] || die "MOUSE must be tablet or mouse."
 [[ "$AUDIO" == pipewire || "$AUDIO" == pa || "$AUDIO" == none ]] || die "AUDIO must be pipewire, pa or none."
 [ -n "$DISK" ] || die "Set DISK."
@@ -143,25 +143,28 @@ ARGS=(
   -drive "file=$DISK,format=$DISK_FMT,if=none,id=sysdisk,cache=none,aio=io_uring,discard=unmap"
   -rtc base=localtime,driftfix=slew
   -boot menu=on
-  -monitor stdio
 )
 
 # ---- graphics ----
-UI="$DISPLAY_UI"
-if [ "$GPU3D" = true ]; then
-  GPU="virtio-vga-gl,edid=on,xres=$RES_X,yres=$RES_Y"
-  [ "$VENUS" = false ] || GPU+=",hostmem=$GPU_MEM,blob=true,venus=true"
-  UI+=",gl=on"
+if [ "$DISPLAY_UI" = none ]; then
+  ARGS+=(-display none -serial mon:stdio -vga std)
 else
-  GPU="VGA,edid=on,xres=$RES_X,yres=$RES_Y"
+  UI="$DISPLAY_UI"
+  if [ "$GPU3D" = true ]; then
+    GPU="virtio-vga-gl,edid=on,xres=$RES_X,yres=$RES_Y"
+    [ "$VENUS" = false ] || GPU+=",hostmem=$GPU_MEM,blob=true,venus=true"
+    UI+=",gl=on"
+  else
+    GPU="VGA,edid=on,xres=$RES_X,yres=$RES_Y"
+  fi
+  [ "$FULLSCREEN" = false ] || UI+=",full-screen=on"
+  # QEMU's GTK window blanks the cursor while grabbed. Not for SDL: there,
+  # show-cursor=on would also turn off relative mouse mode.
+  if [ "$DISPLAY_UI" = gtk ] && [ "$MOUSE" = mouse ] && [ "$SHOW_CURSOR" = true ]; then
+    UI+=",show-cursor=on"
+  fi
+  ARGS+=(-vga none -device "$GPU" -display "$UI" -monitor stdio)
 fi
-[ "$FULLSCREEN" = false ] || UI+=",full-screen=on"
-# QEMU's GTK window blanks the cursor while grabbed. Not for SDL: there,
-# show-cursor=on would also turn off relative mouse mode.
-if [ "$DISPLAY_UI" = gtk ] && [ "$MOUSE" = mouse ] && [ "$SHOW_CURSOR" = true ]; then
-  UI+=",show-cursor=on"
-fi
-ARGS+=(-vga none -device "$GPU" -display "$UI")
 
 # ---- disk + input ----
 if [ "$VIRTIO" = true ]; then
@@ -244,7 +247,7 @@ fi
 
 # ---- host session ----
 export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
-if [ -n "${WAYLAND_DISPLAY:-}" ]; then
+if [ "$DISPLAY_UI" != none ] && [ -n "${WAYLAND_DISPLAY:-}" ]; then
   if [ "$MOUSE" = mouse ] && [ -n "${DISPLAY:-}" ] &&
      { [ "$DISPLAY_UI" = gtk ] || [ "$XWAYLAND" = true ]; }; then
     # GTK can't warp the pointer on native Wayland, so it uses XWayland.
@@ -261,7 +264,7 @@ if [ "$DRY_RUN" = true ]; then
   exit 0
 fi
 # ---- pointer warp fix (gaming mouse drift), built into this script ----
-if [ "$MOUSE" = mouse ] && [ "$WARP_FIX" = true ]; then
+if [ "$DISPLAY_UI" != none ] && [ "$MOUSE" = mouse ] && [ "$WARP_FIX" = true ]; then
   command -v cc >/dev/null || die "C compiler needed for the mouse fix (install gcc, or set WARP_FIX=false)."
   SO="${XDG_CACHE_HOME:-$HOME/.cache}/qemu-templates/nowarp.so"
   mkdir -p "$(dirname -- "$SO")"
